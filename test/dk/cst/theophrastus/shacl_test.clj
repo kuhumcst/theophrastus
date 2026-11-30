@@ -18,8 +18,9 @@
          :ex "<http://example.com/>"))
 
 (def shapes-ttl
-  "A person needs a name, which is an error, and has at most one age, which
-  is a warning. The property shapes have IRIs rather than blank nodes."
+  "A person needs a name, which is an error. A person also has at most one
+  age, which is a warning with a message in two languages. The property
+  shapes have IRIs rather than blank nodes."
   "PREFIX ex: <http://example.com/>
    PREFIX sh: <http://www.w3.org/ns/shacl#>
    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
@@ -27,7 +28,8 @@
      sh:targetClass ex:Person ;
      sh:property ex:NameShape , ex:AgeShape .
    ex:NameShape sh:path ex:name ; sh:minCount 1 ; sh:datatype xsd:string .
-   ex:AgeShape sh:path ex:age ; sh:maxCount 1 ; sh:severity sh:Warning .")
+   ex:AgeShape sh:path ex:age ; sh:maxCount 1 ; sh:severity sh:Warning ;
+     sh:message \"At most one age\"@en , \"Højst én alder\"@da .")
 
 (defn shapes-file
   "A temporary Turtle file with the `ttl`."
@@ -61,13 +63,18 @@
               :constraint-component :sh/MinCountConstraintComponent
               :severity             :sh/Violation}
              (dissoc jim :message)))
-      (is (string? (:message jim)))
+      (is (= [true] (map string? (:message jim)))
+          "the message that Jena writes")
       (is (shacl/violations? result))
       (is (= #{:sh/Violation :sh/Warning}
              (set (keys (shacl/by-severity result)))))
       (let [luke (shacl/validate db shapes :ex/luke)]
         (is (= [:sh/Warning] (map :severity (:results luke)))
             "only the node")
+        (is (= [#{(term/->LangString "At most one age" "en")
+                  (term/->LangString "Højst én alder" "da")}]
+               (map :message (:results luke)))
+            "a message in each language of the shape")
         (is (not (shacl/violations? luke)) "a warning isn't a violation"))
       (is (:conforms? (shacl/validate db shapes :ex/nobody))))))
 

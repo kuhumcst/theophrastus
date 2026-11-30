@@ -120,7 +120,9 @@
      :value                (value (.value e))
      :source-shape         (value (.source e))
      :constraint-component (value (.sourceConstraintComponent e))
-     :message              (.message e)
+     ;; SHACL, section 3.6.2.7: a result has the messages of its shape,
+     ;; one for each language
+     :message              (into #{} (map value) (.messages e))
      :severity             (some-> (.severity e) (.level) value)}))
 
 ;; SHACL, section 3.6: a validation report has a result for each failure,
@@ -256,7 +258,10 @@
   Each result is a map of :focus-node, :path, :value, :source-shape,
   :constraint-component, :message and :severity. Its keywords use the
   prefixes of `db`, and sh for SHACL, e.g. :sh/Violation. A path that isn't
-  a single predicate is a string of SPARQL syntax."
+  a single predicate is a string of SPARQL syntax.
+
+  The :message is a set, since a shape can have a message in each language.
+  For a shape without messages, it holds the one that Jena writes."
   ([db]
    (validate db (txn/calculate-read db #(linked-shapes db)) nil))
   ([db shapes]
