@@ -54,7 +54,8 @@ ones you're most likely to need:
   holds where Jena doesn't check it (e.g. in a rule reasoner). The pool
   from `(txn/executor)` turns queries down when all its threads are busy.
 - `:max-bytes` is the most that the body of a request may hold. The default
-  is 1 MB.
+  is 1 MB. A route of your own can read its body under such a limit with
+  `endpoint/body-text`.
 - `:forms` is the set of query forms that may run (e.g. `#{:select :ask}`).
 - `:endpoint` is the IRI of the endpoint. Set it when the server sits
   behind a proxy.

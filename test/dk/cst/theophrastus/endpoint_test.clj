@@ -263,6 +263,27 @@
                      {}))
       "a body that isn't UTF-8"))
 
+(deftest body-text
+  (let [stream  #(ByteArrayInputStream. (.getBytes ^String %))
+        request (fn [body] {:headers {} :body body})]
+    (is (= "ASK {}" (endpoint/body-text (request (stream "ASK {}")) 100)))
+    (is (= "ASK {}" (endpoint/body-text (request "ASK {}") 100))
+        "a body that is a string already")
+    (is (nil? (endpoint/body-text (request nil) 100))
+        "no body")
+    (is (= ::endpoint/too-large
+           (endpoint/body-text (request (stream (apply str (repeat 101 "x"))))
+                               100)))
+    (is (= ::endpoint/too-large
+           (endpoint/body-text {:headers {"content-length" "1000"}
+                                :body    (stream "x")}
+                               100))
+        "a Content-Length over the limit")
+    (is (= ::endpoint/not-utf-8
+           (endpoint/body-text (request (ByteArrayInputStream.
+                                          (byte-array [65 -1])))
+                               100)))))
+
 (deftest prepare
   (let [select (get-request [["query" "SELECT * { ?s ?p ?o }"]])
         sparql #(:sparql (endpoint/prepare (endpoint/operation %1) %2))]

@@ -198,11 +198,13 @@
     (catch CharacterCodingException _
       ::not-utf-8)))
 
-(defn- body-text
+(defn body-text
   "The body of the Ring `request` as UTF-8 text, nil when it has none,
-  ::too-large when it holds more than `max-bytes`, or ::not-utf-8. A
-  Content-Length over the limit is enough, so that such a body is never
-  read."
+  ::too-large when it holds more than `max-bytes`, or ::not-utf-8.
+
+  A Content-Length over the limit is enough, so that such a body is never
+  read. The endpoint reads the body of a POST with it, and so can another
+  route that takes a text, e.g. a file."
   [{:keys [body headers]} max-bytes]
   (let [length (some-> (get headers "content-length") parse-long)]
     (cond
