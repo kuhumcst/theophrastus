@@ -2,6 +2,7 @@
   "A db of a Jena Model or Dataset, in the style of Datomic. The functions
   that change a db end in !."
   (:require [dk.cst.theophrastus.convert :as convert]
+            [dk.cst.theophrastus.impl.buffering :as buffering]
             [dk.cst.theophrastus.impl.dataset :as dataset]
             [dk.cst.theophrastus.impl.entity :as entity]
             [dk.cst.theophrastus.impl.files :as files]
@@ -13,7 +14,8 @@
   (:import [clojure.lang IReduceInit]
            [java.io OutputStream Writer]
            [java.util ArrayList HashMap Map]
-           [org.apache.jena.graph Graph GraphMemFactory GraphUtil Node Triple]
+           [org.apache.jena.graph Graph GraphMemFactory GraphUtil Node
+            NodeFactory Triple]
            [org.apache.jena.query ARQ Dataset DatasetFactory Query QueryFactory
             Syntax]
            [org.apache.jena.rdf.model Model ModelFactory]
@@ -159,7 +161,10 @@
       (throw (ex-info "A Model has no named graphs" {:graph-name graph-name}))
 
       iri
-      (->Db (.getNamedModel ^Dataset dataset ^String iri) nil prefixes nil)
+      (->Db (ModelFactory/createModelForGraph
+              (dataset/named-graph (.asDatasetGraph ^Dataset dataset)
+                                   (NodeFactory/createURI ^String iri)))
+            nil prefixes nil)
 
       :else
       (throw (ex-info (str "Not a graph name: " (pr-str graph-name))
@@ -170,8 +175,32 @@
   prefixes."
   [{:keys [dataset prefixes] :as db}]
   (if dataset
-    (->Db (.getUnionModel ^Dataset dataset) nil prefixes nil)
+    (->Db (ModelFactory/createModelForGraph
+            (dataset/union-graph (.asDatasetGraph ^Dataset dataset)))
+          nil prefixes nil)
     (throw (ex-info "A Model has no named graphs" {}))))
+
+(defn buffered
+  "A db that reads from `db` and keeps what is written to it in memory, so
+  `db` itself doesn't change, e.g. to validate changes before making them.
+
+  It is of the same kind as `db`: a Dataset with the same graphs, or a
+  graph. A write to it runs in a read transaction of the store that `db` is
+  in (see the txn namespace). The buffer has no transactions of its own, so
+  don't write to it while another thread uses it. A graph that is named
+  after the buffered db is made is only in memory."
+  [{:keys [^Dataset dataset prefixes default-graph] :as db}]
+  (txn/calculate-read
+    db
+    #(if dataset
+       (->Db nil
+             (DatasetFactory/wrap
+               (buffering/dataset-graph (.asDatasetGraph dataset)))
+             prefixes
+             default-graph)
+       (->Db (ModelFactory/createModelForGraph
+               (buffering/graph (jena-graph db)))
+             nil prefixes nil))))
 
 (defn transact!
   "Add `tx-data` to `db` in one write transaction, and return `db`. It goes

@@ -141,6 +141,28 @@ To run several operations in one transaction, use the txn macros:
   (theo/transact! tdb2-db [[:ex/alice :rdfs/label "Alice Smith"]]))
 ```
 
+### Trying out changes
+
+A buffered db reads from another db and keeps what you write to it in
+memory. You can use it to try changes out, e.g. to validate them, without
+making them:
+
+```clojure
+(def trial
+  (theo/buffered tdb2-db))
+
+(theo/retract! trial [:ex/alice :ex/knows :ex/bob])
+
+(:ex/knows (theo/entity trial :ex/alice))
+;; => :ex/carol
+
+(:ex/knows (theo/entity tdb2-db :ex/alice))
+;; => #{:ex/bob :ex/carol}
+```
+
+A buffered db of a database has the same named graphs, and an inference
+Model can go on top of it.
+
 ### Inference and validation
 
 Inference uses [Jena rules]. This one makes `ex:knows` symmetric:

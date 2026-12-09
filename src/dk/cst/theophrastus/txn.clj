@@ -10,7 +10,11 @@
   transactions, also under an inference graph. A plain in-memory graph has
   none, so the code runs without one: other threads see its writes, and a
   failure partway through doesn't undo them. The in-memory db that theo/db
-  makes has transactions unless :transactional? is false."
+  makes has transactions unless :transactional? is false.
+
+  A buffered db (see theo/buffered) uses the transactions of the store that
+  it reads from. A write to it only changes memory, so a transaction that
+  writes to it is a read transaction on that store."
   (:import [java.util.concurrent ArrayBlockingQueue BlockingQueue
             ExecutionException ExecutorService Future
             RejectedExecutionException SynchronousQueue ThreadPoolExecutor
@@ -21,7 +25,9 @@
            [org.apache.jena.rdf.model Model]
            [org.apache.jena.reasoner InfGraph]
            [org.apache.jena.sparql.core DatasetGraph GraphView Transactional]
-           [org.apache.jena.system Txn]))
+           [org.apache.jena.sparql.graph GraphWrapper]
+           [org.apache.jena.system Txn]
+           [org.apache.jena.system.buffering BufferingCtl]))
 
 (defn transactional
   "The dataset whose transactions `x` (a db, Graph, Model or Dataset) uses,
@@ -33,12 +39,31 @@
     (instance? Model x)        (transactional (.getGraph ^Model x))
     (instance? GraphView x)    (transactional (.getDataset ^GraphView x))
     (instance? InfGraph x)     (transactional (.getRawGraph ^InfGraph x))
+    ;; a graph on top of another, e.g. a buffering graph
+    (instance? GraphWrapper x) (transactional (.get ^GraphWrapper x))
     (instance? Graph x)        nil
     ;; a db, whose namespace requires this one
     (map? x)                   (transactional (or (:dataset x) (:model x)))
     :else (throw (ex-info (str "Not a db, Graph, Model or Dataset: "
                                (pr-str x))
                           {:x x}))))
+
+(defn buffering?
+  "Whether `x` (a db, Graph, Model or Dataset) keeps what is written to it
+  in memory, as a buffered db does, so that a write to it only reads the
+  store underneath."
+  [x]
+  (cond
+    (instance? BufferingCtl x) true
+    (instance? Dataset x)      (buffering? (.asDatasetGraph ^Dataset x))
+    ;; a buffering dataset is one whose default graph buffers
+    (instance? DatasetGraph x) (instance? BufferingCtl
+                                          (.getDefaultGraph ^DatasetGraph x))
+    (instance? Model x)        (buffering? (.getGraph ^Model x))
+    (instance? GraphView x)    (buffering? (.getDataset ^GraphView x))
+    (instance? InfGraph x)     (buffering? (.getRawGraph ^InfGraph x))
+    (map? x)                   (buffering? (or (:dataset x) (:model x)))
+    :else                      false))
 
 ;; named after the methods of Jena's Txn that they call
 (defn calculate
@@ -48,7 +73,9 @@
   writes is better off with calculate-write."
   [x f]
   (if-let [t (transactional x)]
-    (Txn/calculate t ^Supplier f)
+    (if (buffering? x)
+      (Txn/calculateRead t ^Supplier f)
+      (Txn/calculate t ^Supplier f))
     (f)))
 
 (defn calculate-read
@@ -62,7 +89,9 @@
   "Call `f` in a write transaction on `x` and return its result."
   [x f]
   (if-let [t (transactional x)]
-    (Txn/calculateWrite t ^Supplier f)
+    (if (buffering? x)
+      (Txn/calculateRead t ^Supplier f)
+      (Txn/calculateWrite t ^Supplier f))
     (f)))
 
 ;; named after next.jdbc's with-transaction
