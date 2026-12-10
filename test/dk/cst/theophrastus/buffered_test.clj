@@ -6,7 +6,8 @@
             [dk.cst.theophrastus.rules :as rules]
             [dk.cst.theophrastus.term :as term]
             [dk.cst.theophrastus.txn :as txn])
-  (:import [org.apache.jena.graph Node]
+  (:import [org.apache.jena.graph Node NodeFactory]
+           [org.apache.jena.query Dataset]
            [org.apache.jena.tdb2 TDB2Factory]))
 
 (def prefixes
@@ -95,6 +96,95 @@
                (labels (theo/named-graph base :ex/g))
                (labels (theo/union-graph base)))
             "the db itself doesn't change")))))
+
+(defn remove-graph!
+  "Remove the graph with the IRI `iri` from the Dataset of `db`. The library
+  has no function for it, so this calls Jena."
+  [db iri]
+  (.removeGraph (.asDatasetGraph ^Dataset (:dataset db))
+                (NodeFactory/createURI iri)))
+
+(deftest union
+  (doseq [[kind base] (stores)]
+    (testing kind
+      (theo/transact! (theo/named-graph base :ex/g) data)
+      (theo/transact! (theo/named-graph base :ex/h)
+                      [[:ex/a :rdfs/label "one"]
+                       [:ex/c :rdfs/label "three"]])
+      (let [b     (theo/buffered base)
+            g     (theo/named-graph b :ex/g)
+            h     (theo/named-graph b :ex/h)
+            union (theo/union-graph b)
+            found #(count (theo/triples union [% '_ '_]))]
+        (is (= #{"one" "two" "three"} (labels union)))
+        (is (= 1 (found :ex/a))
+            "a triple that two graphs have is in the union once")
+        (theo/retract! g [:ex/a '_ '_])
+        (is (= 1 (found :ex/a))
+            "also when one of them deletes it")
+        (theo/retract! h [:ex/a '_ '_])
+        (is (zero? (found :ex/a))
+            "and it is gone when both have deleted it")
+        (theo/transact! g [[:ex/c :rdfs/label "three"]])
+        (is (= 1 (found :ex/c))
+            "a triple that one graph adds and another has is there once")
+        (remove-graph! b "http://example.com/h")
+        (is (= #{"two" "three"} (labels union))
+            "a graph that is removed leaves the union")
+        (txn/with-read-transaction b
+          (let [g (theo/jena-graph union)]
+            (is (= 2
+                   (.count (.stream g))
+                   (.count (.stream g Node/ANY Node/ANY Node/ANY)))
+                "a stream of its Jena Graph has the same triples")))
+        (is (= #{"one" "two" "three"} (labels (theo/union-graph base)))
+            "the db itself doesn't change")))))
+
+(defn in-graphs
+  "The triples that match `pattern` in the graphs of `db` with the `names`,
+  as a set."
+  [db names pattern]
+  (into #{}
+        (mapcat #(theo/triples (theo/named-graph db %) pattern))
+        names))
+
+(deftest union-after-random-writes
+  (doseq [[kind base] (stores)]
+    (testing kind
+      (let [random  (java.util.Random. 1)
+            pick    #(nth % (.nextInt random (count %)))
+            names   [:ex/g :ex/h :ex/i]
+            triple  #(vector (pick [:ex/a :ex/b :ex/c])
+                             :rdfs/label
+                             (pick ["one" "two" "three"]))
+            write!  (fn [db names]
+                      (let [g (theo/named-graph db (pick names))]
+                        (if (pick [true false])
+                          (theo/transact! g [(triple)])
+                          (theo/retract! g (triple)))))
+            ;; the union has what the graphs have, each triple once
+            checks! (fn [db what]
+                      (let [union (theo/union-graph db)
+                            s     (pick [:ex/a :ex/b])]
+                        (doseq [pattern [['_ '_ '_] [s '_ '_]]
+                                :let    [found (theo/triples union pattern)]]
+                          (is (= (in-graphs db names pattern) (set found)) what)
+                          (is (apply distinct? nil found) what))))]
+        ;; :ex/i is only named in the buffered db
+        (dotimes [_ 20]
+          (write! base (butlast names)))
+        (let [b (theo/buffered base)]
+          (dotimes [_ 100]
+            (write! b names)
+            (checks! b "after a write"))
+          (remove-graph! b "http://example.com/h")
+          (dotimes [_ 100]
+            (write! b names)
+            (checks! b "after a graph is removed"))
+          (let [upper (theo/buffered b)]
+            (dotimes [_ 100]
+              (write! upper names)
+              (checks! upper "in a buffered db of a buffered db"))))))))
 
 (deftest origins
   (doseq [[kind base] (stores)]
